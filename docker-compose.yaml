@@ -1,0 +1,102 @@
+networks:
+  test_auth_dev_network:
+    driver: bridge
+
+services:
+  db:
+    image: postgres:18.1-alpine
+    container_name: db_test_auth_dev
+    restart: unless-stopped
+    ports:
+      - "5435:5432"
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DB=${DB_NAME:-test_auth_db}
+      - POSTGRES_USER=${DB_USER:-postgres}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-postgres}
+    volumes:
+      - db_dev_data:/var/lib/postgresql/data/
+    networks:
+      - test_auth_dev_network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-postgres}" ]
+      interval: 10s
+      timeout: 30s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  redis:
+    image: redis:8.6-rc1-alpine
+    container_name: redis_test_auth_dev
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_dev_data:/data
+    networks:
+      - test_auth_dev_network
+    env_file:
+      - .env
+    healthcheck:
+      test: [ "CMD-SHELL", "redis-cli ping | grep PONG" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: backend_test_auth_dev
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+    volumes:
+      - ./test_auth:/app/test_auth
+    networks:
+      - test_auth_dev_network
+    command: sh -c "uv run python manage.py migrate --noinput && uv run python manage.py runserver 0.0.0.0:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: frontend_test_auth_dev
+    depends_on:
+      - backend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_PROXY_TARGET=http://backend:8000
+    volumes:
+      - ./frontend/src:/app/src
+    networks:
+      - test_auth_dev_network
+
+volumes:
+  db_dev_data:
+    name: pg_data_test_auth_dev
+  redis_dev_data:
+    name: redis_data_test_auth_dev
